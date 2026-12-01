@@ -1,37 +1,40 @@
 # Game Inventory Backend
 
-The ASP.NET Core (.NET 10) Web API behind [Game Inventory](https://github.com/Tsaleem123/game-inventory-frontend). It handles user accounts (sign up with email confirmation, login, password reset), searches games through the [IGDB](https://www.igdb.com/) API, and stores each user's saved games, ratings and play status in SQL Server.
+The ASP.NET Core (.NET 10) Web API behind [Game Inventory](https://github.com/Tsaleem123/game-inventory-frontend). It handles user accounts (sign-up with email confirmation, login, password reset), searches games through the [IGDB](https://www.igdb.com/) API, and stores each user's saved games, ratings and play status in SQL Server.
 
-This guide walks you through running it on your own computer, on **macOS** or **Windows**. Plan for about 30–45 minutes the first time, most of it spent installing tools and getting API keys.
+This guide gets it running on your own computer, on **macOS** or **Windows**. The first time takes roughly 30–45 minutes, mostly installing tools and getting API keys.
+
+> **Setting up the whole app?** Do this backend first, then the [frontend](https://github.com/Tsaleem123/game-inventory-frontend#readme), which takes about 5 minutes.
 
 ---
 
 ## Contents
 
-1. [What you'll need](#1-what-youll-need)
+1. [Checklist](#1-checklist)
 2. [Install the tools](#2-install-the-tools)
 3. [Start SQL Server](#3-start-sql-server)
-4. [Get your API keys](#4-get-your-api-keys)
-5. [Clone the repository](#5-clone-the-repository)
-6. [Create your `.env` file](#6-create-your-env-file)
-7. [Run the API](#7-run-the-api)
-8. [Connect the frontend](#8-connect-the-frontend)
-9. [Troubleshooting](#9-troubleshooting)
-10. [Reference](#10-reference)
+4. [Get your keys](#4-get-your-keys)
+5. [Clone and configure](#5-clone-and-configure)
+6. [Run the API](#6-run-the-api)
+7. [Connect the frontend and sign up](#7-connect-the-frontend-and-sign-up)
+8. [Troubleshooting](#8-troubleshooting)
+9. [Reference](#9-reference)
 
 ---
 
-## 1. What you'll need
+## 1. Checklist
 
-| Requirement | Why |
-|---|---|
-| **.NET 10 SDK** | Builds and runs the API |
-| **SQL Server** | Stores users and saved games. Windows can run it natively; macOS runs it in Docker |
-| **Git** | Clones the repository |
-| **A Twitch developer account** (free) | IGDB is owned by Twitch, and its API keys come from the Twitch developer console |
-| **An email account that can send over SMTP** (a Gmail account works) | New accounts must confirm their email before they can log in, and password resets are sent by email |
+Each step below ends with a ✅ **Check**. Don't move on until it passes: most setup problems come from a step that quietly didn't work and only shows up later.
 
-> **Heads-up:** Without working email settings, the API still starts, but **nobody can finish signing up**, because the confirmation email never arrives. Set up email in step 4 before you test signup.
+| You need | macOS | Windows |
+|---|---|---|
+| .NET 10 SDK | ✔ | ✔ |
+| SQL Server | runs in **Docker** | **LocalDB** (or Docker) |
+| Git | ✔ | ✔ |
+| A free Twitch developer app (gives you the IGDB keys) | ✔ | ✔ |
+| *Optional:* an email account that can send over SMTP (Gmail works) | ✔ | ✔ |
+
+> **You can skip email for local development.** New accounts must click a link in a confirmation email before they can log in. If you leave the email settings empty, the API prints that email, link included, in its terminal instead of sending it. Set up real email only when you want emails to actually arrive.
 
 ---
 
@@ -39,287 +42,275 @@ This guide walks you through running it on your own computer, on **macOS** or **
 
 ### macOS
 
-1. **Homebrew** (optional, but it makes the rest easier). Open **Terminal** and run the install command from [brew.sh](https://brew.sh).
-2. **.NET 10 SDK.** Either download the macOS installer from [dotnet.microsoft.com/download/dotnet/10.0](https://dotnet.microsoft.com/download/dotnet/10.0) (pick **Arm64** for Apple Silicon M1/M2/M3/M4, **x64** for Intel), or run:
-   ```bash
-   brew install --cask dotnet-sdk
-   ```
-3. **Docker Desktop** from [docker.com/products/docker-desktop](https://www.docker.com/products/docker-desktop/). Open it once after installing and wait until it says it's running.
-   - **Apple Silicon only:** in Docker Desktop go to **Settings → General** and turn on **"Use Rosetta for x86_64/amd64 emulation on Apple Silicon"**. SQL Server needs this.
-4. **Git** usually comes with macOS. Check with `git --version`. If it asks to install the Command Line Tools, say yes.
+1. **.NET 10 SDK.** Download the installer from [dotnet.microsoft.com/download/dotnet/10.0](https://dotnet.microsoft.com/download/dotnet/10.0). Pick **Arm64** on Apple Silicon (M1–M4) or **x64** on Intel (Apple menu → *About This Mac* tells you which). Or, with [Homebrew](https://brew.sh): `brew install --cask dotnet-sdk`
+2. **Docker Desktop** from [docker.com/products/docker-desktop](https://www.docker.com/products/docker-desktop/). Open it and wait until it shows **Engine running**.
+   - **Apple Silicon only:** Docker Desktop → **Settings → General** → turn on **Use Rosetta for x86_64/amd64 emulation on Apple Silicon**, then **Apply & restart**. SQL Server has no native Arm build and crashes without this.
+3. **Git** is built in. Run `git --version`; if macOS offers to install the Command Line Tools, accept.
 
-Check that .NET installed correctly:
+✅ **Check** (in Terminal):
 ```bash
-dotnet --version   # should print 10.x.x
+dotnet --version
 ```
+```bash
+docker --version
+```
+The first should print `10.x.x`. Having an older .NET (8 or 9) installed as well is fine.
 
 ### Windows
 
-1. **.NET 10 SDK.** Download the Windows **x64** installer from [dotnet.microsoft.com/download/dotnet/10.0](https://dotnet.microsoft.com/download/dotnet/10.0), or run this in **PowerShell**:
-   ```powershell
-   winget install Microsoft.DotNet.SDK.10
-   ```
-2. **SQL Server.** You have two options:
-   - **SQL Server Express LocalDB** (simplest). It's installed with Visual Studio's *"ASP.NET and web development"* workload. To install it on its own, run the [SQL Server Express installer](https://www.microsoft.com/en-us/sql-server/sql-server-downloads), choose **Download Media**, then pick **LocalDB**.
-   - **SQL Server Developer or Express** (a full install). Download it from the same page and use the defaults.
-3. **Git** from [git-scm.com/download/win](https://git-scm.com/download/win), or `winget install Git.Git`.
-4. *(Optional)* **Visual Studio 2022** with the *ASP.NET and web development* workload, if you'd rather run the project from an IDE.
+Use **PowerShell** for every command in this guide (Start menu → type *PowerShell*).
 
-**Close and reopen PowerShell** after installing so the new commands are picked up, then check:
+1. **.NET 10 SDK:** `winget install Microsoft.DotNet.SDK.10`, or the **x64** installer from [dotnet.microsoft.com/download/dotnet/10.0](https://dotnet.microsoft.com/download/dotnet/10.0).
+2. **SQL Server Express LocalDB.** If you have **Visual Studio 2022** with the *ASP.NET and web development* workload, you already have it. Otherwise run the [SQL Server Express installer](https://www.microsoft.com/en-us/sql-server/sql-server-downloads), choose **Download Media**, select **LocalDB**, and run the `.msi` it downloads.
+3. **Git:** `winget install Git.Git`, or download it from [git-scm.com/download/win](https://git-scm.com/download/win).
+
+**Close and reopen PowerShell** so it picks up the new commands.
+
+✅ **Check:**
 ```powershell
-dotnet --version   # should print 10.x.x
+dotnet --version
 ```
+```powershell
+sqllocaldb info
+```
+The first should print `10.x.x`; the second should list `MSSQLLocalDB`.
 
 ---
 
 ## 3. Start SQL Server
 
-You don't need to create any tables yourself. **The API creates the database and applies all migrations automatically the first time it starts.** You only need a SQL Server it can connect to.
+You only need a running SQL Server. **The API creates the `GameInventory` database and all its tables itself the first time it starts.**
 
 ### macOS (Docker)
 
-Pick a strong password: at least 8 characters, with uppercase, lowercase, a number and a symbol. SQL Server won't start with a weak one. Then run:
+Copy this exactly, single quotes included:
 
 ```bash
 docker run -d --name gameinventory-sql \
-  -e "ACCEPT_EULA=Y" \
-  -e "MSSQL_SA_PASSWORD=YourStrong!Passw0rd" \
+  -e 'ACCEPT_EULA=Y' \
+  -e 'MSSQL_SA_PASSWORD=GameInv_Dev123' \
   -p 1433:1433 \
   mcr.microsoft.com/mssql/server:2022-latest
 ```
 
-Check that it's running (look for `gameinventory-sql` with status `Up`):
-```bash
-docker ps
+The first run downloads about 1.5 GB. Then give SQL Server about 20 seconds to boot. On Apple Silicon you'll see a warning that the image's platform `linux/amd64` doesn't match the host; that's expected and harmless with Rosetta on.
+
+✅ **Check:** `docker ps` lists `gameinventory-sql` with a status of **Up**. If it isn't there, run `docker logs gameinventory-sql` and see [Troubleshooting](#8-troubleshooting).
+
+- `GameInv_Dev123` is a local-only password. If you pick your own, it needs 8+ characters with upper case, lower case, a digit and a symbol, or SQL Server refuses to start. Avoid `!`, `$` and quote marks: the Mac terminal treats them specially and will mangle the command.
+- After restarting your Mac, open Docker Desktop, then run `docker start gameinventory-sql`.
+
+Your connection string (you'll paste it in step 5):
+```
+Server=localhost,1433;Database=GameInventory;User Id=sa;Password=GameInv_Dev123;TrustServerCertificate=True
 ```
 
-Later, after a restart, start it again with `docker start gameinventory-sql`.
+### Windows (LocalDB)
 
-Your connection string (used in step 6) will be:
-```
-Server=localhost,1433;Database=GameInventory;User Id=sa;Password=YourStrong!Passw0rd;TrustServerCertificate=True
-```
-
-### Windows
-
-**LocalDB:** start it in PowerShell (it's fine if it says it's already running):
 ```powershell
 sqllocaldb start MSSQLLocalDB
 ```
-Connection string:
+
+✅ **Check:** it prints `LocalDB instance "MSSQLLocalDB" started.`
+
+Your connection string (you'll paste it in step 5):
 ```
 Server=(localdb)\MSSQLLocalDB;Database=GameInventory;Trusted_Connection=True;TrustServerCertificate=True
 ```
 
-**SQL Server Express (full install):**
-```
-Server=localhost\SQLEXPRESS;Database=GameInventory;Trusted_Connection=True;TrustServerCertificate=True
-```
-
-**SQL Server Developer (default instance):**
-```
-Server=localhost;Database=GameInventory;Trusted_Connection=True;TrustServerCertificate=True
-```
-
-> If you prefer Docker on Windows too, the macOS Docker instructions above work the same way in PowerShell. Replace the `\` line breaks with backticks (`` ` ``) or put the whole command on one line.
+**Other Windows options.** With a full SQL Server Express install, use `Server=localhost\SQLEXPRESS;Database=GameInventory;Trusted_Connection=True;TrustServerCertificate=True`. To use Docker on Windows instead, install Docker Desktop and run the macOS command above as **one line** (PowerShell doesn't understand the `\` line breaks), then use the macOS connection string.
 
 ---
 
-## 4. Get your API keys
+## 4. Get your keys
 
-### IGDB (game data)
+You'll collect three values here (five with email). Keep them in a scratch note until step 5.
 
-1. Sign in at [dev.twitch.tv/console](https://dev.twitch.tv/console). You need **two-factor authentication** turned on in your Twitch account settings before Twitch lets you register an app.
-2. Click **Register Your Application**.
+### IGDB (game data), via Twitch
+
+1. Turn on **two-factor authentication** in your Twitch account (*Settings → Security and Privacy*). Twitch won't let you register an app without it.
+2. Sign in at [dev.twitch.tv/console](https://dev.twitch.tv/console) → **Register Your Application**:
    - **Name:** anything unique, e.g. `GameInventory-Local-YourName`
    - **OAuth Redirect URLs:** `http://localhost`
    - **Category:** *Application Integration*
    - **Client Type:** *Confidential*
-3. Open the app you just made. Copy the **Client ID**, then click **New Secret** and copy the **Client Secret**. You'll paste both into `.env` as `IGDB_Client` and `IGDB_Secret`.
+3. Open the app → copy the **Client ID** → click **New Secret** → copy the **Client Secret**. Twitch shows the secret only once.
 
-### Email (Gmail example)
+### Email (optional: Gmail)
 
-Gmail won't accept your normal password from an app. Create an **App Password** instead:
+**Skip this section** if you're happy to read sign-up and password-reset links from the API's terminal (see step 7). Otherwise, Gmail rejects your normal password from apps, so make an **App Password**:
 
-1. Turn on **2-Step Verification** for the Google account at [myaccount.google.com/security](https://myaccount.google.com/security).
-2. Go to [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords), create one (name it "GameInventory"), and copy the 16-character password.
+1. Turn on **2-Step Verification** at [myaccount.google.com/security](https://myaccount.google.com/security).
+2. Go to [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords), create one named `GameInventory`, and copy the 16 characters **without the spaces**.
 
-You'll use:
-
-| Setting | Value |
-|---|---|
-| `EmailSettings__SmtpServer` | `smtp.gmail.com` |
-| `EmailSettings__SenderEmail` | your Gmail address |
-| `EmailSettings__Password` | the 16-character App Password (no spaces) |
-
-Other providers work too; use their SMTP server name. The port defaults to `587`.
+Other providers work too: use their SMTP server name. The port is 587 (STARTTLS).
 
 ### JWT secret
 
-This is a random string the API uses to sign login tokens. It must be **at least 32 characters**, or logging in fails. Generate one:
+A random string the API signs login tokens with. It must be **at least 32 characters**, or logging in fails.
 
-**macOS:**
+macOS:
 ```bash
 openssl rand -base64 48
 ```
 
-**Windows (PowerShell):**
+Windows (PowerShell):
 ```powershell
 [Convert]::ToBase64String((1..48 | ForEach-Object { Get-Random -Maximum 256 }))
 ```
 
 ---
 
-## 5. Clone the repository
+## 5. Clone and configure
 
-**macOS (Terminal) / Windows (PowerShell):**
+### Clone
+
 ```bash
 git clone https://github.com/Tsaleem123/game-inventory-backend.git
-cd game-inventory-backend
+```
+```bash
+cd game-inventory-backend/GameInventory
 ```
 
-(You can also use **GitHub Desktop**: *File → Clone Repository*.)
+(Same commands on both systems. **GitHub Desktop** works too: *File → Clone Repository*.)
 
----
+### Create `.env`
 
-## 6. Create your `.env` file
+All settings and secrets live in a file called `.env`. It is git-ignored, so it never gets committed.
 
-All secrets live in a `.env` file. It's already in `.gitignore`, so it never gets committed.
+> ⚠️ `.env` goes **inside the `GameInventory` folder**, next to `GameInventory.csproj`, **not** in the repository root.
 
-> ⚠️ The `.env` file must go **inside the `GameInventory` folder**, next to `GameInventory.csproj`, **not** in the repository root. The API looks for it in the folder you run it from.
-
-Copy the template:
-
-**macOS:**
+macOS:
 ```bash
-cd GameInventory
 cp .env.example .env
 ```
 
-**Windows (PowerShell):**
+Windows:
 ```powershell
-cd GameInventory
 Copy-Item .env.example .env
 ```
 
-Open `GameInventory/.env` in any text editor and fill it in:
+Open `GameInventory/.env` in any editor (VS Code, Notepad, TextEdit) and fill it in:
 
-```env
-# --- Database (paste your connection string from step 3, inside single quotes) ---
-ConnectionStrings__DefaultConnection='Server=localhost,1433;Database=GameInventory;User Id=sa;Password=YourStrong!Passw0rd;TrustServerCertificate=True'
+| Line | What to put |
+|---|---|
+| `ConnectionStrings__DefaultConnection` | Your connection string from step 3, **inside single quotes**. The template has the macOS and Windows versions; keep one and delete or comment out the other. |
+| `JwtSettings__Secret` | The random string from step 4 |
+| `IGDB_Client` / `IGDB_Secret` | Your Twitch Client ID and Client Secret |
+| `EmailSettings__SenderEmail` | *Optional.* Your Gmail address; leave empty to print emails in the terminal |
+| `EmailSettings__Password` | *Optional.* The 16-character App Password; leave empty to print emails in the terminal |
 
-# --- Login tokens ---
-JwtSettings__Secret=paste-the-random-string-from-step-4-here
-JwtSettings__Issuer=GameInventoryAPI
-JwtSettings__Audience=GameInventoryClient
+Leave every other line as it is. The defaults match the frontend (`http://localhost:5173`) and the port the frontend expects (`5202`).
 
-# --- Email (needed for signup confirmation and password reset) ---
-EmailSettings__SenderEmail=you@gmail.com
-EmailSettings__Password=your16charapppassword
-EmailSettings__SmtpServer=smtp.gmail.com
+Things that trip people up:
+- The **double underscore** (`__`) is intentional: .NET maps `JwtSettings__Secret` onto `JwtSettings:Secret` in `appsettings.json`.
+- **Windows:** Notepad may save the file as `.env.txt`. In File Explorer turn on *View → Show → File name extensions* and make sure the name is exactly `.env`.
+- **Windows:** keep the single quotes around the connection string, so the `\` in `(localdb)\MSSQLLocalDB` is read literally.
 
-# --- IGDB / Twitch ---
-IGDB_Client=your-twitch-client-id
-IGDB_Secret=your-twitch-client-secret
-
-# --- Local server port ---
-ASPNETCORE_URLS=http://localhost:5202
-
-# --- Which websites may call the API (comma-separated, no spaces) ---
-CORS_ORIGINS=http://localhost:5173,http://localhost:3000
-
-# --- Where password-reset links send people (optional, this is the default) ---
-FrontendBaseUrl=http://localhost:5173
-```
-
-Notes:
-- The double underscore (`__`) is intentional. It's how .NET maps `.env` values onto the sections in `appsettings.json`. For example, `JwtSettings__Secret` fills in `JwtSettings:Secret`.
-- **Keep the connection string in single quotes**, especially on Windows, so characters like `\` and `;` are read exactly as written.
-- `CORS_ORIGINS` is **required**, and the API won't start without it. It must include the address the frontend runs on (`http://localhost:5173` by default).
-- **Don't put `ASPNETCORE_ENVIRONMENT` in this file.** The API only reads `.env` when it's *already* running in Development mode, so that setting has to come from your terminal. Step 7 shows how.
+✅ **Check:** `.env` sits next to `.env.example` and `GameInventory.csproj`, and the connection string, JWT secret and both IGDB lines are filled in.
 
 ---
 
-## 7. Run the API
+## 6. Run the API
 
-From the **`GameInventory` folder** (the one containing `.env`):
+From the `GameInventory` folder, the same on macOS and Windows:
 
-**macOS (Terminal):**
 ```bash
-dotnet restore
-ASPNETCORE_ENVIRONMENT=Development dotnet run --no-launch-profile
+dotnet run
 ```
 
-**Windows (PowerShell):**
-```powershell
-dotnet restore
-$env:ASPNETCORE_ENVIRONMENT = "Development"
-dotnet run --no-launch-profile
-```
-
-Why both parts matter:
-- **`ASPNETCORE_ENVIRONMENT=Development`** tells the API it's running locally. Only then does it load your `.env` file. It also turns on the Swagger page and detailed error messages. In production (Azure) the API deliberately ignores `.env` and uses the App Service settings instead.
-- **`--no-launch-profile`** skips `Properties/launchSettings.json`, which would otherwise force `Production` mode, and then `.env` wouldn't load.
-
-On Windows, `$env:` only lasts for that PowerShell window, so run that line again whenever you open a new one.
-
-The first start takes a little longer while it creates the database. When you see a line like
+The first start takes a little longer because it restores packages and creates the database. It's ready when you see:
 
 ```
 Now listening on: http://localhost:5202
 ```
 
-it's ready. Leave this window open. Press **Ctrl + C** to stop the API.
+Leave this window open while you use the app. **Ctrl + C** stops it.
 
-**Check it works:** open [http://localhost:5202/swagger](http://localhost:5202/swagger) in your browser. You should see the list of endpoints (this needs `ASPNETCORE_ENVIRONMENT=Development`).
+✅ **Check:** open [http://localhost:5202/swagger](http://localhost:5202/swagger). You should see the list of endpoints. To check IGDB too, expand **GET /api/Search**, click **Try it out**, enter `zelda` as the query and click **Execute**: you should get a list of games back.
 
-### Running from Visual Studio (Windows) or Rider/VS Code
+### From an IDE
 
-Open `GameInventory.sln`. Make sure `.env` is in the `GameInventory` project folder. The included launch profile runs in **Production** mode, which skips `.env`, so the API fails with "DefaultConnection string is missing". Before pressing **Run**, change the environment to Development:
+Open `GameInventory.sln` in **Visual Studio 2022**, **Rider** or **VS Code** (with the C# Dev Kit extension) and press **Run**. The included `GameInventoryAPI` launch profile runs in Development mode, which is what loads `.env`. Nothing else to set.
 
-- **Visual Studio:** *Debug → GameInventory Debug Properties*, and set `ASPNETCORE_ENVIRONMENT` to `Development`.
-- **Rider:** *Run → Edit Configurations → GameInventoryAPI → Environment variables*, and set `ASPNETCORE_ENVIRONMENT=Development`.
-- **Either:** edit `Properties/launchSettings.json` and change `"Production"` to `"Development"`.
+### Why "Development" matters
 
-Whichever you choose, don't commit that change, because the deployed app relies on Production.
+The API only reads `.env` when it runs in **Development** mode (`ASPNETCORE_ENVIRONMENT=Development`). `dotnet run` and the IDEs get that from `Properties/launchSettings.json`. In production (Azure) the app runs in Production mode and deliberately ignores `.env`, taking its settings from the App Service configuration instead. If you start the API some other way (e.g. `dotnet GameInventory.dll`, or `dotnet run --no-launch-profile`), set the variable yourself first:
 
----
-
-## 8. Connect the frontend
-
-Follow the [frontend README](https://github.com/Tsaleem123/game-inventory-frontend#readme). Its `.env` should contain:
-
-```env
-VITE_ENDPOINT=http://localhost:5202/
+macOS:
+```bash
+export ASPNETCORE_ENVIRONMENT=Development
 ```
 
-Then sign up in the app, click the link in the confirmation email, and log in.
-
-> Password-reset emails link to `FrontendBaseUrl` + `/reset-password`, and `FrontendBaseUrl` defaults to `http://localhost:5173`. If you run the frontend on a different port, set `FrontendBaseUrl` in `.env` to match.
+Windows (lasts until you close that PowerShell window):
+```powershell
+$env:ASPNETCORE_ENVIRONMENT = "Development"
+```
 
 ---
 
-## 9. Troubleshooting
+## 7. Connect the frontend and sign up
+
+1. Set up the frontend by following its [README](https://github.com/Tsaleem123/game-inventory-frontend#readme). Its `.env` needs `VITE_ENDPOINT=http://localhost:5202/`.
+2. On the app's login page, click **Don't have an account? Sign up**.
+3. Find the confirmation link and open it **within 15 minutes**:
+   - **No email set up:** look in the terminal running the API for a yellow `warn` block starting with `Email not sent`. It contains a link like `http://localhost:5202/api/Auth/confirm-email?token=…`. Copy it into your browser. (The terminal is busy with debug output, so search it for `Email not sent` if the link has scrolled away.) Any made-up email address works for sign-up in this mode.
+   - **Email set up:** open the email and click the link.
+
+   A browser tab opens showing `{"message":"Email confirmed and account created!"}`
+4. Back in the app, log in.
+
+Password-reset links (from **Forgot Password?**) work the same way: printed in the terminal when email isn't set up.
+
+> Pending sign-ups are kept in the API's memory until the link is clicked. **If you restart the API before clicking the link, the link stops working**: just sign up again.
+
+---
+
+## 8. Troubleshooting
+
+Read the error in the terminal running the API. The first line after `Application failed to start:` is usually the answer.
 
 | Problem | Fix |
 |---|---|
-| `DefaultConnection string is missing from configuration` | Your `.env` wasn't loaded. **Most common cause:** `ASPNETCORE_ENVIRONMENT` wasn't set to `Development` in the terminal (or IDE run settings) before starting. See step 7. Also check that the file is in `GameInventory/` (not the repo root), that it's named exactly `.env` (Windows can silently save it as `.env.txt`; turn on *View → File name extensions* in Explorer to check), and that you ran `dotnet run` from inside `GameInventory/`. |
-| Swagger page shows 404 | You're in Production mode. Start the API with `ASPNETCORE_ENVIRONMENT=Development` (step 7). |
-| `JWT Secret/Issuer/Audience is missing` | One of the `JwtSettings__` lines is empty or misspelled in `.env`. |
-| `CORS_ORIGINS is missing or empty` | Add the `CORS_ORIGINS=` line from step 6. |
-| `A network-related or instance-specific error occurred…` / `Login failed for user 'sa'` | SQL Server isn't running or the connection string is wrong. **macOS:** check `docker ps`, then `docker start gameinventory-sql`. Make sure the password matches what you used in `docker run`. **Windows:** run `sqllocaldb info` to check the instance name. |
-| SQL Server container exits right away (macOS) | The SA password was too weak, or Rosetta is off on Apple Silicon. Check `docker logs gameinventory-sql`, fix the problem, then `docker rm gameinventory-sql` and run the `docker run` command again. |
-| `The certificate chain was issued by an authority that is not trusted` | Add `TrustServerCertificate=True` to the connection string. |
-| `IDX10720` / `key size must be greater than 256 bits` on login | Your JWT secret is too short. Use at least 32 characters (see step 4). |
-| Signup says "Confirmation email sent" but nothing arrives | Check the email settings and that you used a Gmail **App Password**. Check spam. The terminal running the API will show an SMTP error if sending failed. |
-| Game search returns 500 / IGDB errors | Check `IGDB_Client` and `IGDB_Secret`. Generate a new secret in the Twitch console if needed. |
-| Browser console shows a **CORS** error | Add the exact frontend address (e.g. `http://localhost:5173`, with no trailing slash) to `CORS_ORIGINS` and restart the API. |
-| `Address already in use` / port 5202 busy | Something else is using the port. Stop it, or change `ASPNETCORE_URLS` (and update the frontend's `VITE_ENDPOINT` to match). |
-| `dotnet` is not recognized (Windows) | Close and reopen PowerShell after installing the SDK. |
+| `DefaultConnection string is missing from configuration` | `.env` wasn't loaded. Check, in order: (1) you ran `dotnet run` from inside `GameInventory/`; (2) the file is named exactly `.env` (not `.env.txt`) and sits in `GameInventory/`, not the repo root; (3) you didn't use `--no-launch-profile` or a custom IDE profile without `ASPNETCORE_ENVIRONMENT=Development` (see step 6). |
+| `A network-related or instance-specific error occurred while establishing a connection to SQL Server` | SQL Server isn't running or the connection string is wrong. **macOS:** open Docker Desktop, run `docker ps`, and `docker start gameinventory-sql` if it isn't listed. **Windows:** `sqllocaldb start MSSQLLocalDB`. |
+| `Login failed for user 'sa'` (macOS) | The password in `.env` doesn't match the one in your `docker run`. If you aren't sure what you used, remove the container (`docker rm -f gameinventory-sql`) and run step 3 again. |
+| SQL Server container stops right after starting (macOS) | Run `docker logs gameinventory-sql`. A password complaint means it was too weak; otherwise on Apple Silicon, Rosetta is off (step 2). Fix it, then `docker rm -f gameinventory-sql` and run step 3 again. |
+| `zsh: event not found` when running `docker run` (macOS) | Your password contains `!` inside double quotes. Use the command exactly as in step 3, with single quotes. |
+| `port is already allocated` when running `docker run` | Something else already uses port 1433 (often another SQL Server container). Run `docker ps -a` to find and stop it. |
+| `JWT Secret/Issuer/Audience is missing` | One of the `JwtSettings__` lines in `.env` is empty or misspelled. |
+| `IDX10720` or `key size must be greater than 256 bits` when logging in | The JWT secret is shorter than 32 characters. Generate a new one (step 4). |
+| `CORS_ORIGINS is missing or empty` | The `CORS_ORIGINS=` line was deleted from `.env`. Copy it back from `.env.example`. |
+| Browser console shows a **CORS** error | The frontend isn't on an address listed in `CORS_ORIGINS`. Run the frontend on `http://localhost:5173`, or add its exact address (no trailing slash) to `CORS_ORIGINS` and restart the API. |
+| Sign-up fails with an error, or the terminal shows an `Smtp`/`Authentication` exception | Email settings are wrong. Use a Gmail **App Password** (not your normal password), with no spaces. |
+| Sign-up succeeds but no email arrives | If you left the email settings empty, that's expected: the link is in the API's terminal (search for `Email not sent`). Otherwise check your spam folder, and make sure `EmailSettings__SenderEmail` is the same account the App Password belongs to. |
+| `Invalid or expired confirmation link` | More than 15 minutes passed, or the API restarted since you signed up. Sign up again. |
+| Game search returns 500 / IGDB errors | `IGDB_Client` or `IGDB_Secret` is wrong. Generate a new secret in the Twitch console. |
+| `Failed to determine the https port for redirect` warning | Harmless when running locally over HTTP. Ignore it. |
+| `address already in use` for port 5202 | Another copy of the API is still running. Close it, or change `ASPNETCORE_URLS` in `.env` and update the frontend's `VITE_ENDPOINT` to match. |
+| `'dotnet' is not recognized` (Windows) | Close and reopen PowerShell after installing the SDK. |
+| `sqllocaldb` is not recognized (Windows) | LocalDB isn't installed. See step 2. |
 
 ---
 
-## 10. Reference
+## 9. Reference
+
+### Configuration
+
+Every setting can come from `.env` (locally) or from environment variables / App Service settings (production), using the same names.
+
+| Setting | Required | Default | Purpose |
+|---|---|---|---|
+| `ConnectionStrings__DefaultConnection` | Yes | | SQL Server connection string |
+| `JwtSettings__Secret` | Yes | | Signs login tokens (32+ characters) |
+| `JwtSettings__Issuer` / `JwtSettings__Audience` | Yes | `GameInventoryAPI` / `GameInventoryClient` in `.env.example` | Token issuer and audience |
+| `EmailSettings__SenderEmail` / `__Password` / `__SmtpServer` | In production | | SMTP account used for emails. In Development, leaving `SenderEmail` or `Password` empty prints emails to the terminal instead |
+| `EmailSettings__SmtpPort` | No | `587` | SMTP port |
+| `IGDB_Client` / `IGDB_Secret` | For search | | Twitch app credentials |
+| `CORS_ORIGINS` | Yes | | Comma-separated frontend addresses allowed to call the API |
+| `ASPNETCORE_URLS` | No | `http://localhost:5202` in `.env.example` | Address the API listens on |
+| `FrontendBaseUrl` | No | `http://localhost:5173` | Where password-reset links send people |
+| `PasswordResetTokenMinutes` | No | `30` | How long a password-reset link stays valid |
 
 ### Tech stack
 
@@ -330,8 +321,8 @@ Then sign up in the app, click the link in the confirmation email, and log in.
 | ASP.NET Core Identity | User accounts and passwords |
 | JWT Bearer authentication | Login tokens |
 | MailKit | Sending email |
-| DotNetEnv | Loading the `.env` file |
-| Swashbuckle (Swagger) | API documentation at `/swagger` |
+| DotNetEnv | Loading `.env` in Development |
+| Swashbuckle (Swagger) | API docs at `/swagger` (Development only) |
 | IGDB API (via Twitch) | Game data |
 
 ### Project structure
@@ -339,6 +330,7 @@ Then sign up in the app, click the link in the confirmation email, and log in.
 ```
 game-inventory-backend/
 ├── GameInventory.sln
+├── .github/workflows/          # build and deploy to Azure on push to main
 └── GameInventory/
     ├── Controllers/
     │   ├── AuthController.cs     # register, confirm-email, login, forgot/reset password
@@ -353,6 +345,7 @@ game-inventory-backend/
     │   ├── TokenService.cs       # JWT generation
     │   ├── IgdbRateLimiter.cs    # keeps IGDB calls under its rate limit
     │   └── IgdbRateLimitingHandler.cs
+    ├── Properties/launchSettings.json  # local run profile (Development)
     ├── AppDbContext.cs
     ├── ApplicationUser.cs        # extended Identity user
     ├── Program.cs                # startup: config, auth, CORS, Swagger
@@ -363,20 +356,20 @@ game-inventory-backend/
 
 ### API endpoints
 
-Browse and try them all at `/swagger` when running in Development.
+Try them all at `/swagger` while running locally.
 
 **Auth: `/api/auth`**
 
-| Method | Endpoint | Auth | Description |
-|---|---|---|---|
-| POST | `/register` | No | Start registration (sends a confirmation email) |
-| GET | `/confirm-email?token=` | No | Finish registration after the email link is clicked |
-| POST | `/login` | No | Returns a JWT |
-| POST | `/forgot-password` | No | Sends a password-reset email |
-| GET | `/reset-password?token=&email=` | No | Redirects to the frontend's reset page |
-| POST | `/reset-password` | No | Sets the new password |
+| Method | Endpoint | Description |
+|---|---|---|
+| POST | `/register` | Start registration (sends a confirmation email) |
+| GET | `/confirm-email?token=` | Finish registration (the emailed link) |
+| POST | `/login` | Returns a JWT |
+| POST | `/forgot-password` | Sends a password-reset email |
+| GET | `/reset-password?token=&email=` | Redirects to the frontend's reset page |
+| POST | `/reset-password` | Sets the new password |
 
-**Games: `/api/games`** (every endpoint needs an `Authorization: Bearer <token>` header)
+**Games: `/api/games`** (all need an `Authorization: Bearer <token>` header)
 
 | Method | Endpoint | Description |
 |---|---|---|
@@ -386,37 +379,39 @@ Browse and try them all at `/swagger` when running in Development.
 | PUT | `/usergames/{id}/rating` | Update your rating for a game |
 | PUT | `/usergames/{id}/status` | Update your play status for a game |
 
-**Search: `/api/search`**
+**Search: `/api/search`** (no login needed)
 
-| Method | Endpoint | Auth | Description |
-|---|---|---|---|
-| GET | `?query=zelda&genre=Action&page=1&pageSize=10` | No | Search IGDB by name, genre, or both (at least one is required) |
-| GET | `/by-id/{id}` | No | Get a single game by IGDB ID |
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `?query=zelda&genre=Action&page=1&pageSize=10` | Search IGDB by name, genre, or both (at least one is required) |
+| GET | `/by-id/{id}` | Get a single game by IGDB ID |
 
-**Explore: `/api/explore`**
+**Explore: `/api/explore`** (no login needed)
 
-| Method | Endpoint | Auth | Description |
-|---|---|---|---|
-| GET | `/popular?limit=10` | No | Games trending today |
-| GET | `/categories?page=1&pageSize=5` | No | Paged list of genres and themes |
-| GET | `/category?type=genre&id=12&limit=20` | No | Most popular games in one genre or theme |
-
-### Deploying
-
-The project includes a Web Deploy publish profile under `Properties/PublishProfiles/` for Azure App Service. In production:
-
-1. Set `ASPNETCORE_ENVIRONMENT=Production`. The `.env` file is then ignored on purpose.
-2. Provide every setting from `.env.example` as an **App Service application setting** (or via Azure Key Vault). Use the same names, including the `__` double underscores. Never commit secrets.
-3. Set `CORS_ORIGINS` to your deployed frontend's address(es), and `FrontendBaseUrl` to the deployed frontend's URL.
-4. Database migrations run automatically on startup.
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/popular?limit=10` | Games trending today |
+| GET | `/categories?page=1&pageSize=5` | Paged list of genres and themes |
+| GET | `/category?type=genre&id=12&limit=20` | Most popular games in one genre or theme |
 
 ### Changing the database schema
 
-Migrations are applied automatically when the API starts. To **create** a new one after changing a model, run this from the `GameInventory` folder:
+Migrations are applied automatically when the API starts. To create a new one after changing a model, run these from `GameInventory/`:
 
 ```bash
-dotnet tool restore                      # installs the pinned dotnet-ef tool
+dotnet tool restore
+```
+```bash
 dotnet ef migrations add YourMigrationName
 ```
 
-The next `dotnet run` applies it.
+The first installs the `dotnet-ef` version pinned in `.config/dotnet-tools.json`. The next `dotnet run` applies the migration.
+
+### Deploying
+
+Pushing to `main` builds and deploys to Azure App Service (`.github/workflows/main_gameinventoryapp.yml`). In production:
+
+1. App Service runs in **Production** mode by default, so `.env` is ignored.
+2. Every setting from the [Configuration](#configuration) table is provided as an **App Service application setting** with the same name, including the `__` double underscores. Never commit secrets.
+3. `CORS_ORIGINS` lists the deployed frontend's address(es), and `FrontendBaseUrl` is the deployed frontend's URL.
+4. Database migrations run automatically on startup.
