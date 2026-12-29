@@ -1,4 +1,5 @@
-﻿using Microsoft.AspNetCore.Mvc;
+﻿using GameInventory.Services;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Caching.Memory;
 using System.Net.Http.Headers;
 using System.Text.Json;
@@ -100,8 +101,9 @@ public class SearchController : ControllerBase
             if (hasQuery)
             {
                 // ── Name search (original behaviour) ────────────────────────────
-                var gamesBody  = $"search \"{query}\"; fields {fields}; limit {pageSize}; offset {offset};";
-                var countBody  = $"search \"{query}\"; fields id; limit 500;";
+                var name       = SanitizeForQuery(query!);
+                var gamesBody  = $"search \"{name}\"; fields {fields}; where {IgdbFilters.NoAdultGames}; limit {pageSize}; offset {offset};";
+                var countBody  = $"search \"{name}\"; fields id; where {IgdbFilters.NoAdultGames}; limit 500;";
 
                 var gamesResp  = await client.PostAsync("https://api.igdb.com/v4/games/", new StringContent(gamesBody));
                 if (!gamesResp.IsSuccessStatusCode)
@@ -154,7 +156,7 @@ public class SearchController : ControllerBase
                 var keywordTask = client.PostAsync("https://api.igdb.com/v4/keywords/",
                     new StringContent($"search \"{term}\"; fields id; limit 20;"));
                 var nameTask    = client.PostAsync("https://api.igdb.com/v4/games/",
-                    new StringContent($"search \"{term}\"; fields {fields}; limit 20;"));
+                    new StringContent($"search \"{term}\"; fields {fields}; where {IgdbFilters.NoAdultGames}; limit 20;"));
 
                 await Task.WhenAll(genreTask, themeTask, keywordTask, nameTask);
 
@@ -182,7 +184,7 @@ public class SearchController : ControllerBase
                 if (conditions.Count > 0)
                 {
                     var whereClause = string.Join(" | ", conditions);
-                    var catBody = $"fields {fields}; where {whereClause}; sort total_rating_count desc; limit 50;";
+                    var catBody = $"fields {fields}; where ({whereClause}) & {IgdbFilters.NoAdultGames}; sort total_rating_count desc; limit 50;";
                     var catResp = await client.PostAsync("https://api.igdb.com/v4/games/", new StringContent(catBody));
                     if (catResp.IsSuccessStatusCode)
                     {

@@ -1,3 +1,4 @@
+using GameInventory.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Caching.Memory;
 using System.Net.Http.Headers;
@@ -30,6 +31,18 @@ namespace GameInventory.Controllers
             "name, cover.url, total_rating, total_rating_count, rating, " +
             "first_release_date, genres.name, platforms.name";
 
+        // IGDB popularity lists that are combined into the "popular today" ranking.
+        // All three are refreshed about once a day.
+        private static readonly int[] PopularityTypes =
+        {
+            1,  // Visits to the game's IGDB page
+            3,  // Playing: users who marked it as "playing now"
+            34  // Hours watched on Twitch in the last 24 hours
+        };
+
+        // Games with fewer ratings than this are too obscure for the popular row.
+        private const int MinRatingsForPopular = 20;
+
         public ExploreController(IHttpClientFactory httpClientFactory, IConfiguration configuration, IMemoryCache cache)
         {
             _httpClientFactory = httpClientFactory;
@@ -40,8 +53,8 @@ namespace GameInventory.Controllers
 
         /// <summary>
         /// "Top N popular today" carousel.
-        /// Uses IGDB's popularity_primitives endpoint (a daily trending signal) to get the
-        /// hottest game ids, then hydrates them into full game objects in that order.
+        /// Combines several of IGDB's popularity lists into one ranking, then loads the full
+        /// game objects in that order. DLC, mods, adult games and barely-rated games are skipped.
         /// If the popularity endpoint is unavailable (some IGDB tiers don't expose it), it
         /// gracefully falls back to ordering games by all-time rating count.
         /// </summary>
@@ -58,16 +71,19 @@ namespace GameInventory.Controllers
             {
                 var client = await CreateIgdbClientAsync();
 
-                // 1) Ask IGDB for the most popular game ids today.
-                //    popularity_type = 1 is the "IGDB visits" pulse (a 24h trending signal).
-                var orderedIds = await TryGetTrendingIdsAsync(client, limit);
+                // 1) Ask IGDB for the most popular game ids today, best first.
+                var orderedIds = await GetTrendingIdsAsync(client);
 
                 string gamesJson;
                 if (orderedIds.Count > 0)
                 {
                     // 2) Hydrate those ids into full game objects (one request).
+                    //    game_type keeps full games only: 0 main game, 8 remake, 9 remaster,
+                    //    10 expanded game, 11 port. This leaves out DLC, mods and bundles.
                     var idList = string.Join(",", orderedIds);
-                    var body = $"fields {GameFields}; where id = ({idList}); limit {orderedIds.Count};";
+                    var body = $"fields {GameFields}; where id = ({idList}) & cover != null & " +
+                               $"game_type = (0,8,9,10,11) & total_rating_count >= {MinRatingsForPopular} & " +
+                               $"{IgdbFilters.NoAdultGames}; limit {orderedIds.Count};";
                     var resp = await client.PostAsync("https://api.igdb.com/v4/games/", new StringContent(body));
                     resp.EnsureSuccessStatusCode();
 
@@ -78,6 +94,7 @@ namespace GameInventory.Controllers
                     var ordered = games
                         .Where(g => g.TryGetProperty("id", out var idp) && rank.ContainsKey(idp.GetInt32()))
                         .OrderBy(g => rank[g.GetProperty("id").GetInt32()])
+                        .Take(limit)
                         .ToList();
 
                     gamesJson = SerializeGames(ordered);
@@ -86,7 +103,7 @@ namespace GameInventory.Controllers
                 {
                     // Fallback: all-time popularity by rating count.
                     gamesJson = await FetchGamesRawAsync(client,
-                        $"fields {GameFields}; where total_rating_count != null & cover != null; " +
+                        $"fields {GameFields}; where total_rating_count != null & cover != null & {IgdbFilters.NoAdultGames}; " +
                         $"sort total_rating_count desc; limit {limit};");
                 }
 
@@ -163,7 +180,7 @@ namespace GameInventory.Controllers
             {
                 var client = await CreateIgdbClientAsync();
                 // cover != null keeps the carousel free of imageless cards.
-                var body = $"fields {GameFields}; where {field} = ({id}) & cover != null; " +
+                var body = $"fields {GameFields}; where {field} = ({id}) & cover != null & {IgdbFilters.NoAdultGames}; " +
                            $"sort total_rating_count desc; limit {limit};";
                 var gamesJson = await FetchGamesRawAsync(client, body);
 
@@ -204,6 +221,9 @@ namespace GameInventory.Controllers
             list.AddRange(await ReadCategoriesAsync(genreTask.Result, "genre"));
             list.AddRange(await ReadCategoriesAsync(themeTask.Result, "theme"));
 
+            // Never offer the adult category.
+            list.RemoveAll(c => c.Type == "theme" && c.Id == IgdbFilters.EroticThemeId);
+
             // Curated ordering: these names (if present) come first, everything else after.
             var curated = new[]
             {
@@ -225,14 +245,34 @@ namespace GameInventory.Controllers
         }
 
         /// <summary>
-        /// Attempts to read trending game ids from IGDB's popularity_primitives endpoint.
+        /// Combines the lists in <see cref="PopularityTypes"/> into one ranking, best first.
+        /// Every list gives a game points based on its position (higher position, more points),
+        /// so a game that is high on several lists beats a game that is only on one.
+        /// </summary>
+        private static async Task<List<int>> GetTrendingIdsAsync(HttpClient client)
+        {
+            var lists = await Task.WhenAll(
+                PopularityTypes.Select(type => TryGetPopularIdsAsync(client, type)));
+
+            var points = new Dictionary<int, double>();
+            foreach (var ids in lists)
+                for (var i = 0; i < ids.Count; i++)
+                    // The 20 softens the gap between 1st and 2nd place, so being first on a
+                    // single list isn't enough to top the combined ranking.
+                    points[ids[i]] = points.GetValueOrDefault(ids[i]) + 1.0 / (20 + i);
+
+            return points.OrderByDescending(p => p.Value).Select(p => p.Key).ToList();
+        }
+
+        /// <summary>
+        /// Attempts to read the top 100 game ids of one popularity list from IGDB's popularity_primitives endpoint.
         /// Returns an empty list (rather than throwing) so callers can fall back gracefully.
         /// </summary>
-        private async Task<List<int>> TryGetTrendingIdsAsync(HttpClient client, int limit)
+        private static async Task<List<int>> TryGetPopularIdsAsync(HttpClient client, int popularityType)
         {
             try
             {
-                var body = $"fields game_id,value; where popularity_type = 1; sort value desc; limit {limit};";
+                var body = $"fields game_id,value; where popularity_type = {popularityType}; sort value desc; limit 100;";
                 var resp = await client.PostAsync("https://api.igdb.com/v4/popularity_primitives/", new StringContent(body));
                 if (!resp.IsSuccessStatusCode)
                     return new List<int>();
