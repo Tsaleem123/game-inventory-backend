@@ -1,9 +1,11 @@
 ﻿using GameInventory.DTOs.Auth;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
-using System.Net;
+using System.Text;
 using GameInventory.Services;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Options;
 
 namespace GameInventory.Controllers
 {
@@ -40,6 +42,18 @@ namespace GameInventory.Controllers
         private readonly IConfiguration _config;
 
         /// <summary>
+        /// Holds how long password reset links stay valid
+        /// </summary>
+        private readonly DataProtectionTokenProviderOptions _tokenOptions;
+
+        private readonly ILogger<AuthController> _logger;
+
+        /// <summary>
+        /// Minimum time between two reset emails to the same account
+        /// </summary>
+        private static readonly TimeSpan ResetEmailCooldown = TimeSpan.FromMinutes(1);
+
+        /// <summary>
         /// Initializes a new instance of the AuthController
         /// </summary>
         /// <param name="userManager">User management service</param>
@@ -47,18 +61,24 @@ namespace GameInventory.Controllers
         /// <param name="emailService">Email sending service</param>
         /// <param name="cache">Memory cache for temporary data storage</param>
         /// <param name="config">Application configuration</param>
+        /// <param name="tokenOptions">Reset token settings</param>
+        /// <param name="logger">Logger</param>
         public AuthController(
             UserManager<ApplicationUser> userManager,
             SignInManager<ApplicationUser> signInManager,
             IEmailService emailService,
             IMemoryCache cache,
-            IConfiguration config)
+            IConfiguration config,
+            IOptions<DataProtectionTokenProviderOptions> tokenOptions,
+            ILogger<AuthController> logger)
         {
             _userManager = userManager;
             _signInManager = signInManager;
             _emailService = emailService;
             _cache = cache;
             _config = config;
+            _tokenOptions = tokenOptions.Value;
+            _logger = logger;
         }
 
         /// <summary>
@@ -181,8 +201,8 @@ namespace GameInventory.Controllers
         }
 
         /// <summary>
-        /// Initiates password reset process by sending reset email
-        /// Always returns success message for security (doesn't reveal if email exists)
+        /// Starts a password reset by emailing a link to the frontend's reset page.
+        /// Always returns the same message, so it doesn't reveal if the email exists.
         /// </summary>
         /// <param name="model">Contains email address for password reset</param>
         /// <returns>Generic success message</returns>
@@ -192,73 +212,53 @@ namespace GameInventory.Controllers
             if (!ModelState.IsValid)
                 return BadRequest(ModelState);
 
-            // Look up user by email
             var user = await _userManager.FindByEmailAsync(model.Email);
 
-            // Only send email if user actually exists (but don't reveal this to caller)
-            if (user != null)
+            // Send at most one email per account per minute, so nobody can use
+            // this endpoint to flood someone's inbox.
+            var cooldownKey = ResetCooldownKey(user?.Id);
+            if (user?.Email != null && !_cache.TryGetValue(cooldownKey, out _))
             {
-                // Generate secure password reset token
+                _cache.Set(cooldownKey, true, ResetEmailCooldown);
+
                 var token = await _userManager.GeneratePasswordResetTokenAsync(user);
-
-                // URL encode the token to handle special characters safely
-                var encoded = WebUtility.UrlEncode(token);
-
-                // Create password reset URL that points to our GET endpoint
-                var resetUrl = Url.Action("ResetPassword", "Auth", new
+                var resetUrl = QueryHelpers.AddQueryString($"{FrontendBaseUrl}/reset-password", new Dictionary<string, string?>
                 {
-                    token = encoded,
-                    email = model.Email
-                }, Request.Scheme);
+                    ["email"] = user.Email,
+                    ["token"] = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(token))
+                });
+                var validMinutes = (int)_tokenOptions.TokenLifespan.TotalMinutes;
 
-                // Send password reset email
-                await _emailService.SendEmailAsync(
-                    model.Email,
-                    "Reset your GameInventory password",
-                    $"Click here to reset your password:\n\n{resetUrl}"
-                );
+                if (!await TrySendAsync(user.Email, PasswordEmails.ResetLink(user.Email, resetUrl, validMinutes)))
+                    _cache.Remove(cooldownKey); // let them retry straight away
             }
 
-            // Always return the same message for security (prevents email enumeration)
-            return Ok(new { message = "If that email exists, a reset link has been sent." });
+            return Ok(new { message = "If an account exists for that email, a reset link has been sent." });
         }
 
         /// <summary>
-        /// GET endpoint that redirects password reset links to the frontend application
-        /// This allows email links to work properly with SPA architecture
+        /// Checks a reset link without using it up, so the frontend can say a link
+        /// has expired before the user types a new password.
         /// </summary>
-        /// <param name="token">Password reset token</param>
-        /// <param name="email">User's email address</param>
-        /// <returns>Redirect to frontend reset password page</returns>
-        [HttpGet("reset-password")]
-        public async Task<IActionResult> ResetPasswordRedirect(string token, string email)
+        /// <param name="model">Email and token from the reset link</param>
+        /// <returns>Whether the link still works</returns>
+        [HttpPost("verify-reset-token")]
+        public async Task<IActionResult> VerifyResetToken([FromBody] VerifyResetTokenRequest model)
         {
-            // Frontend base URL comes from configuration so each environment
-            // (Development, Production, etc.) supplies its own value.
-            // Falls back to the local dev URL if nothing is configured.
-            var frontendBase = (_config["FrontendBaseUrl"] ?? "http://localhost:5173").TrimEnd('/');
+            if (!ModelState.IsValid)
+                return BadRequest(ModelState);
 
-            // Check the link before showing the reset form, so an expired or
-            // already-used link gets a clear message instead of a form that can
-            // only fail on submit. The token arrives still URL-encoded once (it was
-            // encoded when the email was built), matching what ResetPassword decodes.
-            var user = string.IsNullOrWhiteSpace(email) ? null : await _userManager.FindByEmailAsync(email);
-            var rawToken = WebUtility.UrlDecode(token ?? string.Empty);
-            var isValid = user != null
-                && !string.IsNullOrEmpty(rawToken)
+            var user = await _userManager.FindByEmailAsync(model.Email);
+            var token = DecodeResetToken(model.Token);
+            var valid = user != null
+                && token != null
                 && await _userManager.VerifyUserTokenAsync(
                     user,
                     _userManager.Options.Tokens.PasswordResetTokenProvider,
                     UserManager<ApplicationUser>.ResetPasswordTokenPurpose,
-                    rawToken);
+                    token);
 
-            if (!isValid)
-                return Redirect($"{frontendBase}/reset-password?expired=1");
-
-            // Construct frontend URL with encoded parameters
-            var url = $"{frontendBase}/reset-password?token={WebUtility.UrlEncode(token)}&email={WebUtility.UrlEncode(email)}";
-
-            return Redirect(url);
+            return Ok(new { valid });
         }
 
         /// <summary>
@@ -272,29 +272,75 @@ namespace GameInventory.Controllers
             if (!ModelState.IsValid)
                 return BadRequest(ModelState);
 
-            // Find the user by email
-            var user = await _userManager.FindByEmailAsync(model.Email);
-            if (user == null)
-                return BadRequest(new { message = "Invalid request." });
+            const string badLinkMessage = "This reset link has expired or has already been used. Please request a new one.";
 
-            // Decode the token that was URL encoded in the email
-            var decodedToken = WebUtility.UrlDecode(model.Token);
+            var user = await _userManager.FindByEmailAsync(model.Email);
+            var token = DecodeResetToken(model.Token);
+            if (user == null || token == null)
+                return BadRequest(new { code = "invalid_reset_link", message = badLinkMessage });
 
             // Attempt to reset the password using the token
-            var result = await _userManager.ResetPasswordAsync(user, decodedToken, model.NewPassword);
+            var result = await _userManager.ResetPasswordAsync(user, token, model.NewPassword);
 
             if (!result.Succeeded)
             {
                 // Expired, already-used or tampered link
                 if (result.Errors.Any(e => e.Code == nameof(IdentityErrorDescriber.InvalidToken)))
-                    return BadRequest(new { message = "This reset link has expired or has already been used. Please request a new one." });
+                    return BadRequest(new { code = "invalid_reset_link", message = badLinkMessage });
 
                 // Anything else is usually a password rule (e.g. needs a digit)
                 var errors = result.Errors.Select(e => e.Description).ToList();
                 return BadRequest(new { message = string.Join(" ", errors), errors });
             }
 
+            // The link is used up, so allow a new one straight away
+            _cache.Remove(ResetCooldownKey(user.Id));
+
+            // Tell the owner, in case someone else got into their inbox
+            await TrySendAsync(user.Email!, PasswordEmails.PasswordChanged(user.Email!, $"{FrontendBaseUrl}/forgot-password"));
+
             return Ok(new { message = "Password has been reset successfully." });
+        }
+
+        /// <summary>
+        /// Frontend base URL from configuration, so each environment supplies its own.
+        /// </summary>
+        private string FrontendBaseUrl =>
+            (_config["FrontendBaseUrl"] ?? "http://localhost:5173").TrimEnd('/');
+
+        private static string ResetCooldownKey(string? userId) => $"password-reset-cooldown:{userId}";
+
+        /// <summary>
+        /// Reads the token from a reset link. Returns null if it's malformed.
+        /// </summary>
+        private static string? DecodeResetToken(string token)
+        {
+            try
+            {
+                return Encoding.UTF8.GetString(WebEncoders.Base64UrlDecode(token));
+            }
+            catch (FormatException)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Sends a password email. Failures are logged rather than returned: an error
+        /// would reveal that the account exists, or make a finished reset look failed.
+        /// </summary>
+        private async Task<bool> TrySendAsync(string to, EmailContent email)
+        {
+            try
+            {
+                await _emailService.SendEmailAsync(to, email.Subject, email.Text, email.Html);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Could not send the \"{Subject}\" email.", email.Subject);
+                return false;
+            }
         }
     }
 }

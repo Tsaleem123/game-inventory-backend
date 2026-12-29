@@ -16,7 +16,7 @@ public class EmailService : IEmailService
         _logger = logger;
     }
 
-    public async Task SendEmailAsync(string to, string subject, string body)
+    public async Task SendEmailAsync(string to, string subject, string body, string? htmlBody = null)
     {
         // Local development without an SMTP account: print the email (and the
         // confirmation / reset link inside it) to the terminal instead of sending
@@ -36,7 +36,7 @@ public class EmailService : IEmailService
         msg.From.Add(new MailboxAddress(_emailSettings.SenderName, _emailSettings.SenderEmail));
         msg.To.Add(MailboxAddress.Parse(to));
         msg.Subject = subject;
-        msg.Body = new TextPart("plain") { Text = body };
+        msg.Body = new BodyBuilder { TextBody = body, HtmlBody = htmlBody }.ToMessageBody();
 
         using var smtp = new SmtpClient();
         await smtp.ConnectAsync(_emailSettings.SmtpServer, _emailSettings.SmtpPort, false);
